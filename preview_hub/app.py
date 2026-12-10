@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.concurrency import run_in_threadpool
 from . import blob_state
+from .showcase import showcase
 
 ROOT = Path(__file__).resolve().parent
 PINS = json.loads((ROOT / "sources.json").read_text())
@@ -39,32 +40,35 @@ apps = {name: importlib.import_module(f"preview_hub.vendor.{name}.app")
         for name in PINS if name != "skill"}
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=500)
-APP_CARDS = [
-    ("reporter", "Community Issue Reporter", "Submit a fictional road issue and open your receipt. Reviewers can sign in separately to record a decision."),
-    ("scholarships", "Scholarship & Grant Portal", "Open a sample opportunity, apply with a fictional alias, and check your receipt."),
-    ("data", "Public Data Explorer", "Open the synthetic readings, filter by district, then download the filtered CSV."),
-    ("volunteer", "NGO & Volunteer Platform", "Pick a volunteer role, register with a fictional alias, and check your receipt."),
-    ("components", "GGDS Component Testing Lab", "Open a specimen and check focus, zoom and narrow-screen reflow."),
-    ("skill", "GGDS AI Agent Skill", "Read the install guide and verify the exact preview checkout. This is an agent skill, not a web app."),
-]
-
 def seed():
-    with apps["reporter"].db() as c:
-        c.execute("INSERT INTO reports(token,category,title,description,location,status,created_at) VALUES(?,?,?,?,?,?,?)",
-                  (secrets.token_urlsafe(24), "Road", "Sample pothole beside Civic Lane",
-                   "Fictional preview report; do not visit or submit real details.", "Demo District", "verified",
-                   "2026-12-01T08:00:00+00:00"))
-    importlib.import_module("preview_hub.vendor.reporter.moderation").create_user("preview-reviewer", STAFF, "reviewer")
-    with apps["scholarships"].db() as c:
-        c.execute("INSERT INTO opportunities(title,provider,description) VALUES(?,?,?)",
-                  ("Practice STEM Bursary", "Fictional Learning Fund", "A fictional bursary for preview testing only."))
-    with apps["volunteer"].db() as c:
-        c.execute("INSERT INTO opportunities(organisation,title,location,description) VALUES(?,?,?,?)",
-                  ("Fictional Civic Circle", "Practice Reading Club", "Demo District", "A fictional volunteer role. No event will take place."))
-    f = Path(os.environ["GGDS_PREVIEW_DB_ROOT"]) / "fictional-readings.csv"
-    f.write_text("district,reading\nDemo North,14\nDemo South,29\nDemo North,17\n")
     origin = f"https://{HOST}" if HOST else "http://127.0.0.1:8000"
-    apps["data"].import_csv(f, "Fictional district readings", "GGDS Labs synthetic fixtures", origin + "/fixtures/")
+    if hasattr(apps["reporter"], "seed_demo"):
+        apps["reporter"].seed_demo()
+    else:
+        with apps["reporter"].db() as c:
+            c.execute("INSERT INTO reports(token,category,title,description,location,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                      (secrets.token_urlsafe(24), "Road", "Sample pothole beside Civic Lane",
+                       "Fictional preview report; do not visit or submit real details.", "Demo District", "verified",
+                       "2026-12-01T08:00:00+00:00"))
+    importlib.import_module("preview_hub.vendor.reporter.moderation").create_user("preview-reviewer", STAFF, "reviewer")
+    if hasattr(apps["scholarships"], "seed_demo"):
+        apps["scholarships"].seed_demo()
+    else:
+        with apps["scholarships"].db() as c:
+            c.execute("INSERT INTO opportunities(title,provider,description) VALUES(?,?,?)",
+                      ("Practice STEM Bursary", "Fictional Learning Fund", "A fictional bursary for preview testing only."))
+    if hasattr(apps["volunteer"], "seed_preview"):
+        apps["volunteer"].seed_preview()
+    else:
+        with apps["volunteer"].db() as c:
+            c.execute("INSERT INTO opportunities(organisation,title,location,description) VALUES(?,?,?,?)",
+                      ("Fictional Civic Circle", "Practice Reading Club", "Demo District", "A fictional volunteer role. No event will take place."))
+    if hasattr(apps["data"], "seed_preview"):
+        apps["data"].seed_preview(origin)
+    else:
+        f = Path(os.environ["GGDS_PREVIEW_DB_ROOT"]) / "fictional-readings.csv"
+        f.write_text("district,reading\nDemo North,14\nDemo South,29\nDemo North,17\n")
+        apps["data"].import_csv(f, "Fictional district readings", "GGDS Labs synthetic fixtures", origin + "/fixtures/")
 
 seed()
 secure_store = blob_state.Store(os.environ["BLOB_READ_WRITE_TOKEN"]) if VERCEL else None
@@ -73,14 +77,15 @@ seeds = {slug:blob_state.snapshot(core.DB_PATH) for slug, core in cores.items()}
 HEADERS = {
     "Cache-Control": "no-store", "Referrer-Policy": "strict-origin", "X-Content-Type-Options": "nosniff",
     "X-Robots-Tag": "noindex, nofollow, noarchive", "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 }
-CSS = """*{box-sizing:border-box}body{margin:0;background:#f8f7f4;color:#16281f;font:1rem/1.55 system-ui,sans-serif}main,header{max-width:65rem;margin:auto;padding:1rem 1.25rem}header{font-weight:700}main>p{max-width:64ch}h1{font-size:clamp(1.9rem,6vw,3.6rem);line-height:1.05}h2{font-size:1.15rem}a{color:#07563b;text-underline-offset:.2em}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #8e4e00;outline-offset:3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:.8rem;padding:0;list-style:none}.card{background:white;border:1px solid #b6c4b9;border-radius:.6rem;padding:1rem}.tag{font-size:.82rem;font-weight:650;color:#335641}input,button{font:inherit;padding:.6rem;max-width:100%}input{display:block;margin:.35rem 0 .8rem}button{background:#07563b;color:white;border:0;border-radius:.25rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}"""
-def page(title, body, status=200):
+def page(title, body, status=200, *, full=False):
+    section = body if full else f'<section class="section-narrow"><h1>{escape(title)}</h1>{body}</section>'
     return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)} | GGDS Community Labs</title>
-<link rel="stylesheet" href="/hub.css"></head><body><header>GGDS Community Labs · Private test hub</header>
-<main><h1>{escape(title)}</h1>{body}</main></body></html>""", status_code=status, headers=HEADERS)
+<link rel="stylesheet" href="/hub.css"></head><body><a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><div><a href="/" class="mark">Community Labs</a><span>Private preview</span></div></header>
+<main class="outer" id="main">{section}</main><footer class="site-end"><div class="outer"><span>Independent open source. Not a government service.</span><a href="/quality/">Preview quality notes</a></div></footer></body></html>""", status_code=status, headers=HEADERS)
 
 def sign(value):
     return hmac.digest(SIGNING, value.encode(), "sha256").hex()
@@ -115,14 +120,14 @@ async def protect(request, call_next):
 
 @app.get("/hub.css")
 def css():
-    return Response(CSS, media_type="text/css")
+    return Response((ROOT / "showcase.ggds.css").read_text() + (ROOT / "showcase.css").read_text(), media_type="text/css")
 
 def access_page(error=""):
     return page("Enter your preview code", (f'<p role="alert">{escape(error)}</p>' if error else '') +
                 '<p>Invite-only testing. Use fictional information only.</p>'
                 '<form method="post"><label for="code">Preview code</label>'
-                '<input id="code" name="code" type="password" maxlength="128" autocomplete="current-password" required>'
-                '<button type="submit">Open the test hub</button></form>', 401 if error else 200)
+                '<input class="ggds-input" id="code" name="code" type="password" maxlength="128" autocomplete="current-password" required>'
+                '<button class="ggds-button" type="submit">Open the test hub</button></form>', 401 if error else 200)
 
 @app.get("/access/")
 def access():
@@ -169,22 +174,41 @@ def logout():
 
 @app.get("/")
 def hub():
-    cards = "".join(f'<li class="card"><span class="tag">{"Docs" if slug == "skill" else "Private preview"}</span>'
-                    f'<h2><a href="/{slug}/">{title}</a></h2><p>{instructions}</p></li>'
-                    for slug, title, instructions in APP_CARDS)
-    return page("Six ways to test GGDS", '<p>Independent open-source previews, not Government of Ghana services. '
-                'Use fictional information. Receipts, decisions and other changes can disappear when this temporary test environment is reset.</p>'
-                f'<ul class="grid">{cards}</ul><form action="/logout/" method="post"><button>Sign out</button></form>')
+    return page("GGDS Community Labs", showcase(PINS), full=True)
+
+@app.get("/quality/")
+def quality():
+    return page("Preview quality notes", """
+    <p><a href="/">Back to the project index</a></p>
+    <p>Performance and accessibility are enforced in CI, not inferred from how the preview looks.</p>
+    <h2>First-load budget</h2><p>100 KiB on lightweight entries; 150 KiB on core interactive routes; no more than 40 KiB initial JavaScript and a three-second first-contentful-paint target on our simulated slow-3G profile.</p>
+    <h2>What we test</h2><p>Authenticated preview journeys, protected staff routes, responsive reflow, automated axe checks, transferred bytes and paint timing. Review the run for the pinned build before quoting results.</p>
+    <h2>What this does not prove</h2><p>Desktop emulation and automated scans are not a substitute for physical Android and iOS testing, screen readers or a complete accessibility audit. This preview uses synthetic data and temporary storage.</p>
+    <p><a href="https://github.com/ggds-community-labs/ggds-component-testing-lab/actions">Read CI evidence</a></p>""")
 
 @app.get("/fixtures/")
 def fixture_notes():
-    return page("Synthetic district readings", '<p>Three fictional records created only for filter and CSV testing. '
+    return page("Synthetic district readings", '<p>Fictional records created only for filter and CSV testing. '
                 'They are not official statistics.</p><p><a href="/data/">Return to the explorer</a></p>')
 
 @app.get("/skill/")
 def skill():
     repo, sha = PINS["skill"]
     src = f"https://github.com/ggds-community-labs/{repo}/tree/{sha}"
+    doc = ROOT / "vendor/skill/docs/studio.json"
+    if doc.is_file():
+        copy = json.loads(doc.read_text())
+        sections = copy["sections"]
+        allowed = {"docs/quickstart.md", "ggds/SKILL.md", "examples/search/README.md"}
+        toc = "".join(f'<li><a href="#guide-{escape(v["id"], quote=True)}">{escape(v["title"])}</a></li>' for v in sections)
+        extracts = "".join(f'<section id="guide-{escape(v["id"], quote=True)}"><h2>{escape(v["title"])}</h2>'
+            f'<p>{escape(v["body"])}</p>' + (f'<pre><code>{escape(v["code"])}</code></pre>' if v.get("code") else "") + '</section>' for v in sections)
+        links = "".join(f'<li><a href="{src}/{v["path"]}">{escape(v["label"])}</a></li>' for v in copy["links"] if v["path"] in allowed)
+        return page("GGDS AI Agent Skill", f'<p class="show-kicker">Developer guide · GGDS {escape(copy["version"])}</p>'
+            f'<p class="show-lede">{escape(copy["lede"])}</p><p>{escape(copy["status"])}</p><p>{escape(copy["intro"])}</p>'
+            f'<nav aria-label="Guide contents"><h2>On this page</h2><ol>{toc}</ol></nav>{extracts}'
+            f'<h2>Source and examples</h2><ul><li><a href="{src}">Open the pinned source and README</a></li>{links}</ul>'
+            '<p><a href="/">Back to the test hub</a></p>')
     return page("GGDS AI Agent Skill", '<p>Unofficial GGDS implementation guidance for assistants that accept Markdown skills.</p>'
                 f'<ol><li><a href="{src}">Open the pinned source and README</a>.</li>'
                 '<li>Copy the <code>ggds/</code> folder to your agent’s supported skills folder, or load <code>ggds/SKILL.md</code>.</li>'

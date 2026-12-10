@@ -6,10 +6,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 VENDOR = ROOT / "vendor"
+SUBSET = ROOT.parent / "node_modules/@ggds/css/subset.mjs"
 pins = json.loads((ROOT / "sources.json").read_text())
 
 def build():
     VENDOR.mkdir(exist_ok=True)
+    subprocess.run(["node", str(SUBSET), "--scan", "showcase.py", "--scan", "app.py",
+                    "--out", "showcase.ggds.css"], cwd=ROOT, check=True)
     for slug, (repo, sha) in pins.items():
         dest = VENDOR / slug
         if dest.exists():
@@ -46,8 +49,8 @@ def build():
             path.write_text(content)
         (dest / "__init__.py").touch()
         files = [dest / name for name in ("app.py", "core.py", "moderation.py") if (dest / name).exists()]
-        subset = ROOT.parent / "node_modules/@ggds/css/subset.mjs"
-        subprocess.run(["node", str(subset), *[x for f in files for x in ("--scan", f.name)],
+        files.extend(sorted((dest / "static").glob("studio*.js")))
+        subprocess.run(["node", str(SUBSET), *[x for f in files for x in ("--scan", str(f.relative_to(dest)))],
                         "--out", "static/ggds.min.css"], cwd=dest, check=True)
         if slug == "components":
             shutil.copy2(ROOT.parent / "static" / "components.json", dest / "static")
