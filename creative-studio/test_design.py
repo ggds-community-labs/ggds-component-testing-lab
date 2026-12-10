@@ -17,7 +17,17 @@ def test_design_preview_mobile_and_desktop():
                 page = browser.new_page(viewport={"width": width, "height": 850}, reduced_motion="reduce")
                 page.goto(SITE, wait_until="domcontentloaded")
                 page.get_by_role("heading", name="Good public software should feel this considered.").wait_for()
-                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), width
+                overflow = page.evaluate("""() => ({
+                    scroll: document.documentElement.scrollWidth,
+                    viewport: innerWidth,
+                    offenders: [...document.querySelectorAll('*')].map(el => ({
+                        selector: el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().replace(/\s+/g, '.') : ''),
+                        right: Math.round(el.getBoundingClientRect().right),
+                        left: Math.round(el.getBoundingClientRect().left),
+                        width: Math.round(el.getBoundingClientRect().width)
+                    })).filter(x => x.right > innerWidth + 2 || x.left < -2).slice(0,15)
+                })""")
+                assert overflow["scroll"] <= width + 2, (width, overflow)
                 assert page.locator("#studio").count() == 1
                 assert page.locator(".project-card").count() == 4
                 assert page.locator(".project-feature").count() == 1
