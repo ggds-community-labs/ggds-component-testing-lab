@@ -365,3 +365,9 @@ h1,h2,h3,h4,p{margin-top:0}h1,h2,h3{letter-spacing:-.055em;line-height:1.06}h1,h
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.canvas-frame,.side-link{transition:none}}
 @media(forced-colors:active){.status-swatches i,.flag-red,.flag-green,.flag-gold,.flag-black{forced-color-adjust:none}}
+
+/* Keep the editorial hero grid inside a 320px viewport. CSS Grid 1fr defaults to
+   an automatic minimum width otherwise and lets long display type widen the page. */
+.hero-main{grid-template-columns:minmax(0,1.13fr) minmax(0,.87fr)}
+.hero-left,.hero-visual{min-width:0}
+@media(max-width:767px){.hero-main{grid-template-columns:minmax(0,1fr)}}
