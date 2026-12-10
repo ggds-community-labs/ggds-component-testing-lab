@@ -36,7 +36,7 @@ class Store:
 
     def read(self, slug):
         assert slug in WRITABLE
-        url = f"https://{self.store_id.lower()}.private.blob.vercel-storage.com/ggds-preview-v1/{slug}.sqlite?cache=0"
+        url = f"https://{self.store_id.lower()}.private.blob.vercel-storage.com/ggds-showcase-v2/{slug}.sqlite?cache=0"
         try:
             with self.opener.open(Request(url, headers=self.headers), timeout=5) as response:
                 data, etag = response.read(MAX_BYTES + 1), response.headers.get("ETag")
@@ -54,7 +54,7 @@ class Store:
         assert slug in WRITABLE
         if len(data) > MAX_BYTES:
             raise StorageError("Preview storage limit reached")
-        url = "https://vercel.com/api/blob/?" + urlencode({"pathname":f"ggds-preview-v1/{slug}.sqlite"})
+        url = "https://vercel.com/api/blob/?" + urlencode({"pathname":f"ggds-showcase-v2/{slug}.sqlite"})
         headers = self.headers | {
             "x-api-version":"13", "x-vercel-blob-store-id":self.store_id,
             "x-vercel-blob-access":"private", "x-content-type":"application/octet-stream",

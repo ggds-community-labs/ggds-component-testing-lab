@@ -8,3 +8,5 @@ static/ggds.min.css
 .env
 /preview_hub/vendor/
 /preview_hub/__pycache__/
+
+/preview_hub/showcase.ggds.css

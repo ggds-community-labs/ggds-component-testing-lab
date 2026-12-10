@@ -19,3 +19,9 @@ Run `PREVIEW_URL=<url> python preview_hub/check.py` with the preview and staff v
 Prepare a minimal source bundle using `python preview_hub/vercel_source.py` after the build. Use the uploaded bundle with the FastAPI preset and a **preview** deployment target, with all four secrets scoped to Preview only, and Vercel Authentication enabled. The runtime refuses to start under Vercel Production. Do not import a repository in a way that automatically creates a Production deployment.
 
 Connect a dedicated **private** Vercel Blob store to Preview only with a sensitive `BLOB_READ_WRITE_TOKEN`. Never use a public store or any production database. Snapshot paths are fixed by app and capped at 512 KiB each. The 14-day initial snapshot lifetime is for this temporary pilot, not a retention policy for production.
+
+## Showcase iteration
+
+Build the hub CSS subset from the pinned GGDS package via `python preview_hub/build.py`. The showcase uses no client JavaScript, fonts, or images. Illustrations label patterns and are not app screenshots. Browser checks open all seven entries at 320, 360, 375, 390, 430, 768, and 1280 CSS pixels and measure cold/warm transfers, first contentful paint, and cumulative layout shift at 320 px, with a 400 ms RTT, 50,000 bytes/s down, 20,000 bytes/s up, and a 4× CPU throttle. Actual Android and iOS testing are separate.
+
+V2 uses the dedicated synthetic blob namespace `ggds-showcase-v2`, leaving the first preview and its data intact. Review, inspect and pin every source change before a preview deploy. The API's default (omit `target`) is Preview. Never supply `target: "preview"` to the connector: it previously produced a production build request that was canceled before it went live. Check for no production alias and Preview scope before sharing.

@@ -1,26 +1,26 @@
 {
   "reporter": [
     "community-issue-reporter",
-    "239a4d802dd6f8eadad6ed80fda31bba02900f89"
+    "ca4daeff6ec8c3eda4b369109692d210a8bf5a87"
   ],
   "scholarships": [
     "scholarship-grant-portal",
-    "6e15b1a409faf844ce6c8be60a8f3229ee4cc552"
+    "69225457f89516e21d2814a0d97e7055bdae22fa"
   ],
   "data": [
     "public-data-explorer",
-    "fe936d0f98815847f9925636c27010d50192e073"
+    "8280d8a994cf9bac3f1cf40b4ebb77b595a050ae"
   ],
   "volunteer": [
     "ngo-volunteer-platform",
-    "b287fb474b54c51128ebb7a236ac1e71415a2531"
+    "35382e5d4d15e973f734b80e20a940540d50145e"
   ],
   "components": [
     "ggds-component-testing-lab",
-    "a7d0a152d2614b5acbdef0c91aa88504acdfb1ac"
+    "0b021065b4c30657d93e953c1477224ecca78759"
   ],
   "skill": [
     "ggds-ai-agent-skill",
-    "bf44c6c33b444ed1392a3de903b010888eaec805"
+    "9529cfc8d091864b9df44c2b86ced66f4810aab3"
   ]
 }

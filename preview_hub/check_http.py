@@ -79,6 +79,8 @@ for slug, path, fields, message in (
     ("volunteer","/join/1",{"alias":"Test Volunteer","motivation":"Synthetic volunteer interests."}, "Registration received"),
 ):
     assert client.get(f"/{slug}{path}").status_code == 200
+    if slug == "scholarships":
+        assert "Review your application" in post(f"/{slug}{path}/review", fields, status=200).text
     loc = post(f"/{slug}{path}", fields).headers["location"]
     assert loc.startswith(f"/{slug}/track/") and message in client.get(loc).text
 assert client.get("/data/data/1?q=Demo%20North").status_code == 200
