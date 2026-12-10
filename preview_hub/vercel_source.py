@@ -12,7 +12,7 @@ files = {
     "preview_hub/vendor/__init__.py": b"",
     "vercel.json": b'{"framework":"fastapi","functions":{"app.py":{"includeFiles":"preview_hub/**"}}}',
 }
-for path in [ROOT / "requirements.txt", hub / "app.py", hub / "sources.json"]:
+for path in [ROOT / "requirements.txt", hub / "app.py", hub / "sources.json", hub / "blob_state.py"]:
     files[str(path.relative_to(ROOT))] = path.read_bytes()
 for application in ("reporter", "scholarships", "data", "volunteer", "components"):
     folder = vendor / application

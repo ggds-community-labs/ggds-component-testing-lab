@@ -1,6 +1,6 @@
 # Private synthetic preview hub
 
-A temporary test environment assembled from exact public draft PR heads. It does not modify the source PRs; each application still has its own repository and SQLite file. The hub adds an invite code; Reporter staff require a separate credential and have the reviewer role only. No provider integration, public access, government identity, or notifications. Do not use real data. Free Render sleeps after idle and resets all preview state. On serverless Vercel storage is per instance and may reset between visits. Receipt secrets are scoped HTTP-only cookies, not URL segments in this preview. It is not production hosting.
+A temporary test environment assembled from exact public draft PR heads. It does not modify the source PRs; each application still has its own repository and SQLite file. The hub adds an invite code; Reporter staff require a separate credential and have the reviewer role only. No provider integration, public access, government identity, or notifications. Do not use real data. Free Render sleeps after idle and resets all preview state. On Vercel, the three write-enabled apps use separate, private, bounded SQLite snapshots with conditional writes. A reset or expiry ends the test window. Receipt secrets are scoped HTTP-only cookies, not URL segments in this preview. It is not production hosting.
 
 ## Build
 ```sh
@@ -17,3 +17,5 @@ Run `PREVIEW_URL=<url> python preview_hub/check.py` with the preview and staff v
 ## Vercel fallback
 
 Prepare a minimal source bundle using `python preview_hub/vercel_source.py` after the build. Use the uploaded bundle with the FastAPI preset and a **preview** deployment target, with all four secrets scoped to Preview only, and Vercel Authentication enabled. The runtime refuses to start under Vercel Production. Do not import a repository in a way that automatically creates a Production deployment.
+
+Connect a dedicated **private** Vercel Blob store to Preview only with a sensitive `BLOB_READ_WRITE_TOKEN`. Never use a public store or any production database. Snapshot paths are fixed by app and capped at 512 KiB each. The 14-day initial snapshot lifetime is for this temporary pilot, not a retention policy for production.

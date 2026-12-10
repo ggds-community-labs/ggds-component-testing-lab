@@ -14,6 +14,8 @@ from urllib.parse import parse_qs
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.middleware.gzip import GZipMiddleware
+from starlette.concurrency import run_in_threadpool
+from . import blob_state
 
 ROOT = Path(__file__).resolve().parent
 PINS = json.loads((ROOT / "sources.json").read_text())
@@ -65,6 +67,9 @@ def seed():
     apps["data"].import_csv(f, "Fictional district readings", "GGDS Labs synthetic fixtures", origin + "/fixtures/")
 
 seed()
+secure_store = blob_state.Store(os.environ["BLOB_READ_WRITE_TOKEN"]) if VERCEL else None
+cores = {slug:importlib.import_module(f"preview_hub.vendor.{slug}.core") for slug in blob_state.WRITABLE}
+seeds = {slug:blob_state.snapshot(core.DB_PATH) for slug, core in cores.items()} if secure_store else {}
 HEADERS = {
     "Cache-Control": "no-store", "Referrer-Policy": "strict-origin", "X-Content-Type-Options": "nosniff",
     "X-Robots-Tag": "noindex, nofollow, noarchive", "X-Frame-Options": "DENY",
@@ -168,7 +173,7 @@ def hub():
                     f'<h2><a href="/{slug}/">{title}</a></h2><p>{instructions}</p></li>'
                     for slug, title, instructions in APP_CARDS)
     return page("Six ways to test GGDS", '<p>Independent open-source previews, not Government of Ghana services. '
-                'Use fictional information. Receipts, decisions and other changes can disappear after a restart or if the preview host starts a new instance.</p>'
+                'Use fictional information. Receipts, decisions and other changes can disappear when this temporary test environment is reset.</p>'
                 f'<ul class="grid">{cards}</ul><form action="/logout/" method="post"><button>Sign out</button></form>')
 
 @app.get("/fixtures/")
@@ -192,8 +197,37 @@ class Prefix:
     def __init__(self, slug, inner):
         self.prefix, self.inner = "/" + slug, inner
         self.receipt = "ggds_receipt_" + slug
+        self.name = slug
 
     async def __call__(self, scope, receive, send):
+        if (not secure_store or self.name not in cores or scope["method"] not in ("GET", "HEAD", "POST")
+                or scope["path"].startswith(self.prefix + "/static/")):
+            return await self.forward(scope, receive, send)
+        try:
+            scratch, path, etag, initial = await run_in_threadpool(blob_state.request_db, secure_store, self.name, seeds[self.name])
+            reset = cores[self.name].DB_OVERRIDE.set(path)
+            events = []
+            async def collect(event):
+                events.append(event)
+            target = collect if scope["method"] == "POST" else send
+            try:
+                await self.forward(scope, receive, target)
+                if target is collect:
+                    if events and events[0].get("status",500) < 500:
+                        data = await run_in_threadpool(blob_state.snapshot, path)
+                        if data != initial:
+                            await run_in_threadpool(secure_store.write, self.name, data, etag)
+                    for event in events:
+                        await send(event)
+            finally:
+                cores[self.name].DB_OVERRIDE.reset(reset)
+                scratch.cleanup()
+        except blob_state.Conflict:
+            await page("Please submit again", '<p>A separate test changed the preview database. Go back and retry.</p>', 409)(scope, receive, send)
+        except blob_state.StorageError:
+            await page("Preview storage is temporarily unavailable", '<p>Nothing has been confirmed. Try again later.</p>', 503)(scope, receive, send)
+
+    async def forward(self, scope, receive, send):
         slug = self.prefix.encode()
         inner_scope = dict(scope)
         inner_scope.update(path=scope["path"][len(self.prefix):], raw_path=scope.get("raw_path", b"")[len(slug):],
@@ -233,7 +267,7 @@ class Prefix:
                 nav = b'<p><a href="/">Back to the test hub</a>'
                 if slug == b"/reporter":
                     nav += b' &middot; <a href="/reporter/staff/login">Staff sign-in</a>'
-                body = body.replace(b'Keep this link private to check its status.', b'Reopen this receipt on the same browser while the preview is running.').replace(b'Keep this private link to check your application.', b'Reopen this receipt on the same browser.').replace(b'Keep this link private.', b'Reopen this receipt on the same browser.')
+                body = body.replace(b'Keep this link private to check its status.', b'Reopen this receipt on the same browser during the test window.').replace(b'Keep this private link to check your application.', b'Reopen this receipt on the same browser.').replace(b'Keep this link private.', b'Reopen this receipt on the same browser.')
                 body = body.replace(b'<main id="main">', b'<main id="main">' + nav + b'</p><p class="hint">Private preview. Use fictional information only.</p>', 1)
                 html_start["headers"] = [(k, v) for k, v in html_start["headers"] if k != b"content-length"] + [(b"content-length", str(len(body)).encode())]
                 await send(html_start)

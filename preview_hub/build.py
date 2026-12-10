@@ -32,6 +32,11 @@ def build():
             content = path.read_text().replace("from core import", "from .core import").replace(
                 "from moderation import", "from .moderation import")
             if source == "core.py":
+                content = "from contextvars import ContextVar\nfrom contextlib import contextmanager\n" + content
+                content = content.replace("def db():", "DB_OVERRIDE = ContextVar('preview_database', default=None)\n\n@contextmanager\ndef db():")
+                content = content.replace("    DB_PATH.parent.mkdir", "    path = DB_OVERRIDE.get() or DB_PATH\n    path.parent.mkdir")
+                content = content.replace("sqlite3.connect(DB_PATH", "sqlite3.connect(path")
+                content = content.replace("    return con", "    try:\n        with con:\n            yield con\n    finally:\n        con.close()")
                 content = content.replace('os.environ.get("APP_DB", str(ROOT / "data" / "app.sqlite3"))',
                     'Path(os.environ["GGDS_PREVIEW_DB_ROOT"]) / ROOT.name / "app.sqlite3"')
                 content = content.replace("        body.extend(chunk)\n        if len(body) > FORM_MAX_BYTES:\n            raise HTTPException(413, \"Form too large\")",
