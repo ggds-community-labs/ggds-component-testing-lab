@@ -18,15 +18,18 @@ from starlette.middleware.gzip import GZipMiddleware
 ROOT = Path(__file__).resolve().parent
 PINS = json.loads((ROOT / "sources.json").read_text())
 LOCAL = os.environ.get("GGDS_PREVIEW_LOCAL") == "1"
-HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+VERCEL = os.environ.get("VERCEL") == "1"
+if VERCEL and os.environ.get("VERCEL_ENV") != "preview":
+    raise RuntimeError("This synthetic preview must not run as a production Vercel deployment")
+HOST = os.environ.get("VERCEL_URL") if VERCEL else os.environ.get("RENDER_EXTERNAL_HOSTNAME")
 ACCESS = os.environ.get("GGDS_PREVIEW_CODE", "").encode()
 SIGNING = os.environ.get("GGDS_PREVIEW_SIGNING", "").encode()
 STAFF = os.environ.get("GGDS_REVIEWER_PASSWORD", "")
 if (len(ACCESS) < 24 or len(SIGNING) < 32 or len(STAFF) < 24 or
         len({ACCESS, SIGNING, STAFF.encode()}) != 3 or not os.environ.get("APP_RATE_SECRET") or (not LOCAL and not HOST)):
-    raise RuntimeError("Set distinct preview-only secrets and the Render hostname before start")
-if LOCAL and HOST:
-    raise RuntimeError("The local test switch is forbidden on Render")
+    raise RuntimeError("Set distinct preview-only secrets and the hosting provider hostname before start")
+if LOCAL and (HOST or VERCEL):
+    raise RuntimeError("The local test switch is forbidden on hosted environments")
 os.environ["GGDS_PREVIEW_DB_ROOT"] = tempfile.mkdtemp(prefix="ggds-preview-")
 COOKIE = "ggds_local" if LOCAL else "__Host-ggds-preview"
 TTL = 12 * 3600
@@ -63,7 +66,7 @@ def seed():
 
 seed()
 HEADERS = {
-    "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store", "Referrer-Policy": "strict-origin", "X-Content-Type-Options": "nosniff",
     "X-Robots-Tag": "noindex, nofollow, noarchive", "X-Frame-Options": "DENY",
     "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
 }
@@ -154,6 +157,9 @@ async def login(request: Request):
 def logout():
     response = RedirectResponse("/access/", status_code=303)
     response.delete_cookie(COOKIE, secure=not LOCAL, httponly=True, samesite="strict", path="/")
+    for name in ("reporter", "scholarships", "volunteer"):
+        response.delete_cookie("ggds_receipt_" + name, path=f"/{name}/track/",
+                               secure=not LOCAL, httponly=True, samesite="strict")
     return response
 
 @app.get("/")
@@ -162,7 +168,7 @@ def hub():
                     f'<h2><a href="/{slug}/">{title}</a></h2><p>{instructions}</p></li>'
                     for slug, title, instructions in APP_CARDS)
     return page("Six ways to test GGDS", '<p>Independent open-source previews, not Government of Ghana services. '
-                'Use fictional information. Receipts, decisions and other changes can disappear after a restart or idle period.</p>'
+                'Use fictional information. Receipts, decisions and other changes can disappear after a restart or if the preview host starts a new instance.</p>'
                 f'<ul class="grid">{cards}</ul><form action="/logout/" method="post"><button>Sign out</button></form>')
 
 @app.get("/fixtures/")
@@ -185,12 +191,19 @@ class Prefix:
     """Keep absolute HTML links, redirects and staff cookies inside the mount."""
     def __init__(self, slug, inner):
         self.prefix, self.inner = "/" + slug, inner
+        self.receipt = "ggds_receipt_" + slug
 
     async def __call__(self, scope, receive, send):
         slug = self.prefix.encode()
         inner_scope = dict(scope)
         inner_scope.update(path=scope["path"][len(self.prefix):], raw_path=scope.get("raw_path", b"")[len(slug):],
                            root_path="", app_root_path="")
+        if inner_scope["path"].startswith("/track/"):
+            token = Request(scope).cookies.get(self.receipt, "")
+            if inner_scope["path"] != "/track/" or not re.fullmatch(r"[A-Za-z0-9_-]{32}", token):
+                await page("Receipt unavailable", '<p>Open a receipt in the browser that created it.</p>', 404)(scope, receive, send)
+                return
+            inner_scope.update(path="/track/" + token, raw_path=("/track/" + token).encode())
         html_start = None
         async def message(event):
             nonlocal html_start
@@ -198,6 +211,13 @@ class Prefix:
                 headers = []
                 for key, value in event["headers"]:
                     if key == b"location" and value.startswith(b"/") and not value.startswith(b"//"):
+                        if re.fullmatch(rb"/track/[A-Za-z0-9_-]{32}", value):
+                            token = value.removeprefix(b"/track/").decode()
+                            jar = Response()
+                            jar.set_cookie(self.receipt, token, max_age=TTL, path=self.prefix + "/track/",
+                                           secure=not LOCAL, httponly=True, samesite="strict")
+                            headers.extend((k, v) for k, v in jar.raw_headers if k == b"set-cookie")
+                            value = b"/track/"
                         value = slug + value
                     if key == b"set-cookie":
                         value = re.sub(rb"(;\s*[Pp]ath=)(/staff)(?=;|$)", rb"\g<1>" + slug + rb"\g<2>", value)
@@ -213,6 +233,7 @@ class Prefix:
                 nav = b'<p><a href="/">Back to the test hub</a>'
                 if slug == b"/reporter":
                     nav += b' &middot; <a href="/reporter/staff/login">Staff sign-in</a>'
+                body = body.replace(b'Keep this link private to check its status.', b'Reopen this receipt on the same browser while the preview is running.').replace(b'Keep this private link to check your application.', b'Reopen this receipt on the same browser.').replace(b'Keep this link private.', b'Reopen this receipt on the same browser.')
                 body = body.replace(b'<main id="main">', b'<main id="main">' + nav + b'</p><p class="hint">Private preview. Use fictional information only.</p>', 1)
                 html_start["headers"] = [(k, v) for k, v in html_start["headers"] if k != b"content-length"] + [(b"content-length", str(len(body)).encode())]
                 await send(html_start)

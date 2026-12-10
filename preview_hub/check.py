@@ -42,6 +42,7 @@ with sync_playwright() as p:
             assert response.status == 200
             heading = tab.locator("h1").inner_text()
             assert not tab.evaluate("document.documentElement.scrollWidth > innerWidth"), slug
+            tab.wait_for_function("performance.getEntriesByName('first-contentful-paint').length > 0")
             metrics = tab.evaluate("""() => {
                 const nav=performance.getEntriesByType('navigation')[0], entries=performance.getEntriesByType('resource');
                 return {kib:Math.round((nav.transferSize+entries.reduce((n,e)=>n+e.transferSize,0))/102.4)/10,
@@ -66,13 +67,15 @@ with sync_playwright() as p:
     tab.get_by_role("button", name="Send report for review").click()
     tab.get_by_role("heading", name="Report received").wait_for()
     receipt = tab.url
+    assert urlsplit(receipt).path == "/reporter/track/"
     assert ctx.request.get(URL + "/reporter/staff/reports").status == 401
     tab.goto(URL + "/reporter/staff/login")
     tab.get_by_label("Username").fill("preview-reviewer")
     tab.get_by_label("Password").fill(PASSWORD)
     tab.get_by_role("button", name="Sign in", exact=True).click()
     tab.get_by_role("heading", name="Review community reports").wait_for()
-    assert ctx.request.get(URL + "/reporter/staff/audit").status == 403
+    assert tab.goto(URL + "/reporter/staff/audit").status == 403
+    tab.goto(URL + "/reporter/staff/reports")
     tab.get_by_role("link", name="Fictional QA report", exact=True).first.click()
     tab.get_by_label("Decision").select_option("verified")
     tab.get_by_label("Review reason (staff only)").fill("Verified synthetic test fixtures only.")
@@ -107,7 +110,8 @@ with sync_playwright() as p:
     tab.get_by_role("heading", name="Button specimen").wait_for()
     tab.goto(URL + "/skill/")
     src = tab.get_by_role("link", name="Open the pinned source and README").get_attribute("href")
-    assert urlsplit(src).netloc == "github.com" and ctx.request.get(src).ok
+    assert urlsplit(src).netloc == "github.com" and "/ggds-ai-agent-skill/tree/" in src
+    # Pinned public source reachability is already verified by build.py.
     tab.goto(URL)
     tab.get_by_role("button", name="Sign out").click()
     tab.get_by_role("heading", name="Enter your preview code").wait_for()
