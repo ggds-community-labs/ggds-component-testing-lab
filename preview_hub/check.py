@@ -102,7 +102,7 @@ with sync_playwright() as p:
     assert tab.goto(URL + "/reporter/staff/audit").status == 403
     tab.goto(URL + "/reporter/staff/reports")
     tab.get_by_role("link", name="Fictional QA report", exact=True).first.click()
-    tab.get_by_label("Decision").select_option("verified")
+    tab.get_by_label("Decision", exact=True).select_option("verified")
     tab.get_by_label("Review reason (staff only)").fill("Verified synthetic test fixtures only.")
     tab.get_by_role("button", name="Record decision").click()
     tab.get_by_text("pending to verified", exact=False).wait_for()
