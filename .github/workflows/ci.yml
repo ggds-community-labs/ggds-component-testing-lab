@@ -24,3 +24,4 @@ jobs:
       - run: pytest -q
       - run: GGDS_CI_REQUIRE=1 PYTHONPATH=. python tools/perf_budget.py
       - run: PYTHONPATH=. python tools/browser_smoke.py
+      - run: PYTHONPATH=. python tools/check_studio.py
