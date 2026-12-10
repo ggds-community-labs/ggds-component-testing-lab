@@ -49,3 +49,34 @@ A full inventory UI, screenshot diffing, axe/Playwright coverage, keyboard workf
 ### Official GGDS subsetting
 
 The asset build runs the actual upstream `ggds-css-subset` tool on `app.py` and `core.py`, generating only the GGDS CSS components used. No custom component library is shipped. `static/ggds.min.css` is a generated, ignored file.
+
+## Visual Studio
+
+Start with the server-rendered gallery at `/`. Each visual specimen has a detail
+view and inspectable example HTML; entries marked reference-only are present in
+the official manifest but do not imply tested support in this gallery. Open
+`/studio/` for the client workspace. You can switch between official variants
+and synthetic patterns, change text and accent, preview container widths, and
+inspect or copy HTML. The accent palette is scoped to the sample and does not
+imply affiliation with an agency.
+
+Configurations save only to the current browser after an explicit action. Use
+synthetic text: there is no cross-device sync, account store, publishing flow,
+or real form submission. The existing private preview host applies its own login
+before serving the gallery or Studio; the standalone public-source app is a lab
+with no personal accounts. The width selector is a responsive container target,
+not an emulation of another browser; narrow hosts cap the width.
+
+Asset provenance: pinned `@ggds/css@0.5.0` and its token dependency are used to
+generate the CSS subset. Four unchanged SVGs come from `@ggds/icons@0.5.0`;
+two scoped institution accent values come from `@ggds/themes@0.5.0`. Upstream
+Apache-2.0 notices for redistributed assets are in `docs/licenses/`.
+
+After installing dev requirements and running `npm ci && npm run ggds:assets`,
+run `pytest -q`, then `python -m playwright install chromium` and
+`python tools/check_studio.py`. This checks labelling, all layout widths from
+320 to 1280, bounded text rendering, sample controls, keyboard dialog, copy,
+settings save/restore and measured cold and warm slow-3G. Automated axe smoke
+and the computed text sample are not a WCAG compliance audit. Manual low-end
+Android, Mobile Safari, screen-reader announcements, zoom and forced colours
+remain separate checks.
