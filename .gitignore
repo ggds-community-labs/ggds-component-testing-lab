@@ -6,3 +6,5 @@ data/
 *.sqlite3*
 static/ggds.min.css
 .env
+/preview_hub/vendor/
+/preview_hub/__pycache__/
