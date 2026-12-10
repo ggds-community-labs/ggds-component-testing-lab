@@ -1,0 +1,226 @@
+"""Single disposable, access-controlled host for pinned independent preview apps."""
+import hmac
+import importlib
+import json
+import os
+import re
+import secrets
+import tempfile
+import time
+from html import escape
+from pathlib import Path
+from urllib.parse import parse_qs
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from starlette.middleware.gzip import GZipMiddleware
+
+ROOT = Path(__file__).resolve().parent
+PINS = json.loads((ROOT / "sources.json").read_text())
+LOCAL = os.environ.get("GGDS_PREVIEW_LOCAL") == "1"
+HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+ACCESS = os.environ.get("GGDS_PREVIEW_CODE", "").encode()
+SIGNING = os.environ.get("GGDS_PREVIEW_SIGNING", "").encode()
+STAFF = os.environ.get("GGDS_REVIEWER_PASSWORD", "")
+if (len(ACCESS) < 24 or len(SIGNING) < 32 or len(STAFF) < 24 or
+        len({ACCESS, SIGNING, STAFF.encode()}) != 3 or not os.environ.get("APP_RATE_SECRET") or (not LOCAL and not HOST)):
+    raise RuntimeError("Set distinct preview-only secrets and the Render hostname before start")
+if LOCAL and HOST:
+    raise RuntimeError("The local test switch is forbidden on Render")
+os.environ["GGDS_PREVIEW_DB_ROOT"] = tempfile.mkdtemp(prefix="ggds-preview-")
+COOKIE = "ggds_local" if LOCAL else "__Host-ggds-preview"
+TTL = 12 * 3600
+apps = {name: importlib.import_module(f"preview_hub.vendor.{name}.app")
+        for name in PINS if name != "skill"}
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(GZipMiddleware, minimum_size=500)
+APP_CARDS = [
+    ("reporter", "Community Issue Reporter", "Submit a fictional road issue and open your receipt. Reviewers can sign in separately to record a decision."),
+    ("scholarships", "Scholarship & Grant Portal", "Open a sample opportunity, apply with a fictional alias, and check your receipt."),
+    ("data", "Public Data Explorer", "Open the synthetic readings, filter by district, then download the filtered CSV."),
+    ("volunteer", "NGO & Volunteer Platform", "Pick a volunteer role, register with a fictional alias, and check your receipt."),
+    ("components", "GGDS Component Testing Lab", "Open a specimen and check focus, zoom and narrow-screen reflow."),
+    ("skill", "GGDS AI Agent Skill", "Read the install guide and verify the exact preview checkout. This is an agent skill, not a web app."),
+]
+
+def seed():
+    with apps["reporter"].db() as c:
+        c.execute("INSERT INTO reports(token,category,title,description,location,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                  (secrets.token_urlsafe(24), "Road", "Sample pothole beside Civic Lane",
+                   "Fictional preview report; do not visit or submit real details.", "Demo District", "verified",
+                   "2026-12-01T08:00:00+00:00"))
+    importlib.import_module("preview_hub.vendor.reporter.moderation").create_user("preview-reviewer", STAFF, "reviewer")
+    with apps["scholarships"].db() as c:
+        c.execute("INSERT INTO opportunities(title,provider,description) VALUES(?,?,?)",
+                  ("Practice STEM Bursary", "Fictional Learning Fund", "A fictional bursary for preview testing only."))
+    with apps["volunteer"].db() as c:
+        c.execute("INSERT INTO opportunities(organisation,title,location,description) VALUES(?,?,?,?)",
+                  ("Fictional Civic Circle", "Practice Reading Club", "Demo District", "A fictional volunteer role. No event will take place."))
+    f = Path(os.environ["GGDS_PREVIEW_DB_ROOT"]) / "fictional-readings.csv"
+    f.write_text("district,reading\nDemo North,14\nDemo South,29\nDemo North,17\n")
+    origin = f"https://{HOST}" if HOST else "http://127.0.0.1:8000"
+    apps["data"].import_csv(f, "Fictional district readings", "GGDS Labs synthetic fixtures", origin + "/fixtures/")
+
+seed()
+HEADERS = {
+    "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    "X-Robots-Tag": "noindex, nofollow, noarchive", "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+}
+CSS = """*{box-sizing:border-box}body{margin:0;background:#f8f7f4;color:#16281f;font:1rem/1.55 system-ui,sans-serif}main,header{max-width:65rem;margin:auto;padding:1rem 1.25rem}header{font-weight:700}main>p{max-width:64ch}h1{font-size:clamp(1.9rem,6vw,3.6rem);line-height:1.05}h2{font-size:1.15rem}a{color:#07563b;text-underline-offset:.2em}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #8e4e00;outline-offset:3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:.8rem;padding:0;list-style:none}.card{background:white;border:1px solid #b6c4b9;border-radius:.6rem;padding:1rem}.tag{font-size:.82rem;font-weight:650;color:#335641}input,button{font:inherit;padding:.6rem;max-width:100%}input{display:block;margin:.35rem 0 .8rem}button{background:#07563b;color:white;border:0;border-radius:.25rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}"""
+def page(title, body, status=200):
+    return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)} | GGDS Community Labs</title>
+<link rel="stylesheet" href="/hub.css"></head><body><header>GGDS Community Labs · Private test hub</header>
+<main><h1>{escape(title)}</h1>{body}</main></body></html>""", status_code=status, headers=HEADERS)
+
+def sign(value):
+    return hmac.digest(SIGNING, value.encode(), "sha256").hex()
+
+def authenticated(request):
+    raw = request.cookies.get(COOKIE, "")
+    if not re.fullmatch(r"[0-9]{1,12}\.[a-zA-Z0-9_-]{16,30}\.[0-9a-f]{64}", raw):
+        return False
+    expiry, nonce, signature = raw.split(".")
+    return int(expiry) >= time.time() and hmac.compare_digest(sign(f"{expiry}.{nonce}"), signature)
+
+def allowed_origin(request):
+    return request.headers.get("origin") == f"{'http' if LOCAL else 'https'}://{request.headers['host']}"
+
+@app.middleware("http")
+async def protect(request, call_next):
+    if HOST and request.headers.get("host") != HOST:
+        return Response(status_code=400, headers=HEADERS)
+    public = request.url.path in {"/access/", "/hub.css"}
+    if not public and not authenticated(request):
+        if request.method in {"GET", "HEAD"}:
+            return RedirectResponse("/access/", 303, headers=HEADERS)
+        return Response(status_code=403, headers=HEADERS)
+    if request.method == "POST" and not allowed_origin(request):
+        return page("This form could not be verified", '<p><a href="/">Return to the hub</a> and try again.</p>', 403)
+    if HOST:
+        request.scope["scheme"] = "https"
+    res = await call_next(request)
+    for key, value in HEADERS.items():
+        res.headers[key] = value
+    return res
+
+@app.get("/hub.css")
+def css():
+    return Response(CSS, media_type="text/css")
+
+def access_page(error=""):
+    return page("Enter your preview code", (f'<p role="alert">{escape(error)}</p>' if error else '') +
+                '<p>Invite-only testing. Use fictional information only.</p>'
+                '<form method="post"><label for="code">Preview code</label>'
+                '<input id="code" name="code" type="password" maxlength="128" autocomplete="current-password" required>'
+                '<button type="submit">Open the test hub</button></form>', 401 if error else 200)
+
+@app.get("/access/")
+def access():
+    return access_page()
+
+# The random preview code has 192 bits of entropy. Limit invalid attempts to bound
+# work; the shared budget avoids trusting arbitrary client-provided IP headers.
+failures = []
+@app.post("/access/")
+async def login(request: Request):
+    if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
+        return Response(status_code=415)
+    now = time.monotonic()
+    failures[:] = [at for at in failures if now - at < 60]
+    if len(failures) >= 24:
+        return page("Try again in a minute", "<p>The preview received too many sign-in attempts.</p>", 429)
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(chunk) > 512 - len(data):
+            return Response(status_code=413)
+        data.extend(chunk)
+    try:
+        fields = parse_qs(data.decode("ascii"), max_num_fields=1, strict_parsing=True, errors="strict")
+        guess = fields.get("code", [""])[0].encode()
+    except (ValueError, UnicodeError):
+        guess = b""
+    if not hmac.compare_digest(guess, ACCESS):
+        failures.append(now)
+        return access_page("That code didn’t match.")
+    value = f"{int(time.time()) + TTL}.{secrets.token_urlsafe(16)}"
+    res = RedirectResponse("/", status_code=303)
+    res.set_cookie(COOKIE, f"{value}.{sign(value)}", max_age=TTL, secure=not LOCAL,
+                   httponly=True, samesite="strict", path="/")
+    return res
+
+@app.post("/logout/")
+def logout():
+    response = RedirectResponse("/access/", status_code=303)
+    response.delete_cookie(COOKIE, secure=not LOCAL, httponly=True, samesite="strict", path="/")
+    return response
+
+@app.get("/")
+def hub():
+    cards = "".join(f'<li class="card"><span class="tag">{"Docs" if slug == "skill" else "Private preview"}</span>'
+                    f'<h2><a href="/{slug}/">{title}</a></h2><p>{instructions}</p></li>'
+                    for slug, title, instructions in APP_CARDS)
+    return page("Six ways to test GGDS", '<p>Independent open-source previews, not Government of Ghana services. '
+                'Use fictional information. Receipts, decisions and other changes can disappear after a restart or idle period.</p>'
+                f'<ul class="grid">{cards}</ul><form action="/logout/" method="post"><button>Sign out</button></form>')
+
+@app.get("/fixtures/")
+def fixture_notes():
+    return page("Synthetic district readings", '<p>Three fictional records created only for filter and CSV testing. '
+                'They are not official statistics.</p><p><a href="/data/">Return to the explorer</a></p>')
+
+@app.get("/skill/")
+def skill():
+    repo, sha = PINS["skill"]
+    src = f"https://github.com/ggds-community-labs/{repo}/tree/{sha}"
+    return page("GGDS AI Agent Skill", '<p>Unofficial GGDS implementation guidance for assistants that accept Markdown skills.</p>'
+                f'<ol><li><a href="{src}">Open the pinned source and README</a>.</li>'
+                '<li>Copy the <code>ggds/</code> folder to your agent’s supported skills folder, or load <code>ggds/SKILL.md</code>.</li>'
+                '<li>From the checkout, run <code>node scripts/check-skill.mjs</code> to validate the skill structure.</li></ol>'
+                '<p>The package references were checked against GGDS 0.5.0. Validate projects separately with the official '
+                '<code>@ggds/check</code> tool.</p><p><a href="/">Back to the test hub</a></p>')
+
+class Prefix:
+    """Keep absolute HTML links, redirects and staff cookies inside the mount."""
+    def __init__(self, slug, inner):
+        self.prefix, self.inner = "/" + slug, inner
+
+    async def __call__(self, scope, receive, send):
+        slug = self.prefix.encode()
+        inner_scope = dict(scope)
+        inner_scope.update(path=scope["path"][len(self.prefix):], raw_path=scope.get("raw_path", b"")[len(slug):],
+                           root_path="", app_root_path="")
+        html_start = None
+        async def message(event):
+            nonlocal html_start
+            if event["type"] == "http.response.start":
+                headers = []
+                for key, value in event["headers"]:
+                    if key == b"location" and value.startswith(b"/") and not value.startswith(b"//"):
+                        value = slug + value
+                    if key == b"set-cookie":
+                        value = re.sub(rb"(;\s*[Pp]ath=)(/staff)(?=;|$)", rb"\g<1>" + slug + rb"\g<2>", value)
+                    headers.append((key, value))
+                event["headers"] = headers
+                if any(k == b"content-type" and v.startswith(b"text/html") for k, v in headers):
+                    html_start = event
+                    return
+            if event["type"] == "http.response.body" and html_start:
+                if event.get("more_body"):
+                    raise RuntimeError("Preview HTML must not stream")
+                body = re.sub(rb'((?:href|action|src)="/)(?!/)', lambda m: m[0][:-1] + slug + b"/", event.get("body", b""))
+                nav = b'<p><a href="/">Back to the test hub</a>'
+                if slug == b"/reporter":
+                    nav += b' &middot; <a href="/reporter/staff/login">Staff sign-in</a>'
+                body = body.replace(b'<main id="main">', b'<main id="main">' + nav + b'</p><p class="hint">Private preview. Use fictional information only.</p>', 1)
+                html_start["headers"] = [(k, v) for k, v in html_start["headers"] if k != b"content-length"] + [(b"content-length", str(len(body)).encode())]
+                await send(html_start)
+                event["body"] = body
+            await send(event)
+        await self.inner(inner_scope, receive, message)
+
+# Do not disclose FastAPI's built-in redirect with an unvalidated host. Register
+# only prefixed roots in the hub and then use the pinned apps directly.
+for name, module in apps.items():
+    app.mount("/" + name, Prefix(name, module.app))

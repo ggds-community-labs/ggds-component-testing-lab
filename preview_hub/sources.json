@@ -1,0 +1,26 @@
+{
+  "reporter": [
+    "community-issue-reporter",
+    "239a4d802dd6f8eadad6ed80fda31bba02900f89"
+  ],
+  "scholarships": [
+    "scholarship-grant-portal",
+    "6e15b1a409faf844ce6c8be60a8f3229ee4cc552"
+  ],
+  "data": [
+    "public-data-explorer",
+    "fe936d0f98815847f9925636c27010d50192e073"
+  ],
+  "volunteer": [
+    "ngo-volunteer-platform",
+    "b287fb474b54c51128ebb7a236ac1e71415a2531"
+  ],
+  "components": [
+    "ggds-component-testing-lab",
+    "a7d0a152d2614b5acbdef0c91aa88504acdfb1ac"
+  ],
+  "skill": [
+    "ggds-ai-agent-skill",
+    "bf44c6c33b444ed1392a3de903b010888eaec805"
+  ]
+}
